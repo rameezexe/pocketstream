@@ -1,0 +1,12 @@
+# Secrets — never commit these. Losing the keystore means you can't update the app.
+keystore.properties
+keystore/
+
+# Build output / local config
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.kotlin/

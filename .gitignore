@@ -1,0 +1,21 @@
+# OS
+.DS_Store
+
+# Node (prototype server)
+node_modules/
+npm-debug.log*
+
+# Android build output / local config
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.iml
+.idea/
+.kotlin/
+
+# Secrets — NEVER commit. Losing the keystore means you can't update the app.
+android/keystore.properties
+android/keystore/
+*.jks
+*.keystore

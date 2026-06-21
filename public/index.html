@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PocketStream</title>
+<style>
+  :root { --bg:#0b0f14; --panel:#161b22; --panel2:#1c232c; --line:#283039; --fg:#e6edf3; --mut:#8b949e; --acc:#2f81f7; --grn:#238636; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--fg); }
+  header { position:sticky; top:0; background:var(--panel); border-bottom:1px solid var(--line); padding:12px 16px; display:flex; align-items:center; gap:12px; z-index:5; }
+  header h1 { font-size:17px; margin:0; }
+  header .badge { font-size:11px; color:var(--mut); border:1px solid var(--line); padding:2px 8px; border-radius:20px; }
+  .wrap { max-width:880px; margin:0 auto; padding:16px; }
+  .crumb { color:var(--mut); font-size:13px; margin:4px 0 14px; word-break:break-all; }
+  .crumb a { color:var(--acc); text-decoration:none; cursor:pointer; }
+  ul.list { list-style:none; margin:0; padding:0; }
+  li.row { display:flex; align-items:center; gap:12px; padding:11px 12px; border:1px solid var(--line); border-radius:10px; margin-bottom:8px; background:var(--panel); }
+  li.row .ico { font-size:20px; width:24px; text-align:center; }
+  li.row .name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
+  li.row .size { color:var(--mut); font-size:12px; white-space:nowrap; }
+  li.row.dir .name { color:var(--fg); font-weight:500; }
+  .btn { border:0; border-radius:8px; padding:7px 12px; font-size:13px; cursor:pointer; color:#fff; }
+  .btn.play { background:var(--grn); }
+  .btn.dl { background:var(--panel2); border:1px solid var(--line); color:var(--fg); }
+  .empty { color:var(--mut); text-align:center; padding:40px; }
+  /* player */
+  #player { position:fixed; inset:0; background:rgba(0,0,0,.92); display:none; flex-direction:column; z-index:20; }
+  #player.show { display:flex; }
+  #player .top { padding:12px 16px; display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--line); }
+  #player .top .t { flex:1; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #player .x { background:none; border:0; color:#fff; font-size:26px; cursor:pointer; line-height:1; }
+  #player .stage { flex:1; display:grid; place-items:center; padding:10px; min-height:0; }
+  #player video, #player img { max-width:100%; max-height:100%; border-radius:8px; background:#000; }
+  #player .ctl { padding:10px 16px 18px; border-top:1px solid var(--line); }
+  #seekrow { display:flex; align-items:center; gap:10px; }
+  #seekrow input[type=range] { flex:1; }
+  #seekrow .tt { font-size:12px; color:var(--mut); min-width:96px; text-align:right; }
+  .hint { font-size:12px; color:var(--mut); margin-top:6px; }
+  .warn { background:#2a1f00; border:1px solid #5c4400; color:#f0c674; padding:10px 12px; border-radius:8px; font-size:13px; margin-bottom:14px; display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>📡 PocketStream</h1>
+  <span class="badge" id="ffbadge">…</span>
+</header>
+
+<div class="wrap">
+  <div class="warn" id="ffwarn">⚠ ffmpeg isn't installed on the phone — <b>.mkv/.avi can only be downloaded</b>, not streamed inline. Run <code>pkg install ffmpeg</code> in Termux and restart.</div>
+  <div class="crumb" id="crumb"></div>
+  <ul class="list" id="list"></ul>
+  <div class="empty" id="empty" style="display:none">Empty folder</div>
+</div>
+
+<div id="player">
+  <div class="top"><div class="t" id="ptitle"></div><button class="x" onclick="closePlayer()">×</button></div>
+  <div class="stage" id="stage"></div>
+  <div class="ctl" id="ctl" style="display:none">
+    <div id="seekrow">
+      <button class="btn dl" onclick="seekBy(-60)">−1m</button>
+      <input type="range" id="seek" min="0" max="100" value="0">
+      <button class="btn dl" onclick="seekBy(60)">+1m</button>
+      <span class="tt" id="tt">0:00 / 0:00</span>
+    </div>
+    <div class="hint">Transcoded stream — drag to jump (restarts from that point). Native MP4/WEBM seek instantly with the normal bar.</div>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+let META = { ffmpeg:false };
+let cur = null; // current xcode playback state {rel, duration, start}
+
+function fmtSize(n){ if(n==null) return ''; const u=['B','KB','MB','GB']; let i=0; while(n>=1024&&i<3){n/=1024;i++;} return n.toFixed(i?1:0)+' '+u[i]; }
+function fmtTime(s){ s=Math.max(0,Math.floor(s||0)); const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60; return (h?h+':':'')+String(m).padStart(h?2:1,'0')+':'+String(x).padStart(2,'0'); }
+function icon(k){ return {dir:'📁',native:'🎬',xcode:'🎬',image:'🖼️',file:'📄'}[k]||'📄'; }
+
+async function boot(){
+  META = await (await fetch('/api/meta')).json();
+  $('#ffbadge').textContent = META.ffmpeg ? 'ffmpeg ✓ mkv ready' : 'no ffmpeg';
+  if(!META.ffmpeg) $('#ffwarn').style.display='block';
+  load('');
+}
+async function load(rel){
+  const r = await (await fetch('/api/list?p='+encodeURIComponent(rel))).json();
+  if(r.error){ alert(r.error); return; }
+  renderCrumb(r.path, r.parent);
+  const ul=$('#list'); ul.innerHTML='';
+  $('#empty').style.display = r.entries.length? 'none':'block';
+  for(const e of r.entries){
+    const li=document.createElement('li'); li.className='row'+(e.dir?' dir':'');
+    const playable = e.kind==='native' || e.kind==='image' || (e.kind==='xcode' && META.ffmpeg);
+    li.innerHTML = `<span class="ico">${icon(e.kind)}</span>
+      <span class="name">${escapeHtml(e.name)}</span>
+      <span class="size">${e.dir?'':fmtSize(e.size)}</span>`;
+    const name=li.querySelector('.name');
+    if(e.dir){ name.onclick=()=>load(e.rel); }
+    else {
+      if(playable){ const b=document.createElement('button'); b.className='btn play'; b.textContent=e.kind==='image'?'View':'Play'; b.onclick=()=>open_(e); li.appendChild(b); name.onclick=()=>open_(e); }
+      const d=document.createElement('button'); d.className='btn dl'; d.textContent='Save'; d.onclick=()=>location.href='/download?p='+encodeURIComponent(e.rel); li.appendChild(d);
+    }
+    ul.appendChild(li);
+  }
+}
+function renderCrumb(p, parent){
+  const c=$('#crumb'); c.innerHTML='';
+  const root=document.createElement('a'); root.textContent='⌂ root'; root.onclick=()=>load(''); c.appendChild(root);
+  if(p){ const parts=p.split('/'); let acc='';
+    parts.forEach((seg,i)=>{ acc=acc?acc+'/'+seg:seg; c.append(' / '); const a=document.createElement('a'); a.textContent=seg; const t=acc; a.onclick=()=>load(t); c.appendChild(a); });
+  }
+}
+
+async function open_(e){
+  const stage=$('#stage'); stage.innerHTML=''; $('#ctl').style.display='none';
+  $('#ptitle').textContent=e.name; $('#player').classList.add('show');
+  if(e.kind==='image'){ const img=new Image(); img.src='/raw?p='+encodeURIComponent(e.rel); stage.appendChild(img); cur=null; return; }
+  if(e.kind==='native'){ const v=document.createElement('video'); v.controls=true; v.autoplay=true; v.src='/raw?p='+encodeURIComponent(e.rel); stage.appendChild(v); cur=null; return; }
+  // xcode: get duration, set up custom seek over a transcoded stream
+  const info = await (await fetch('/api/info?p='+encodeURIComponent(e.rel))).json();
+  cur = { rel:e.rel, duration:info.duration||0, start:0 };
+  const v=document.createElement('video'); v.id='xv'; v.controls=true; v.autoplay=true; stage.appendChild(v);
+  playFrom(0);
+  $('#ctl').style.display='block';
+  const seek=$('#seek'); seek.value=0;
+  seek.oninput=()=>{ if(cur) $('#tt').textContent=fmtTime(cur.duration*seek.value/100)+' / '+fmtTime(cur.duration); };
+  seek.onchange=()=>{ if(cur) playFrom(cur.duration*seek.value/100); };
+  v.ontimeupdate=()=>{ if(!cur) return; const t=cur.start+(v.currentTime||0); $('#tt').textContent=fmtTime(t)+' / '+fmtTime(cur.duration); if(cur.duration) seek.value=Math.min(100,t/cur.duration*100); };
+}
+function playFrom(sec){
+  if(!cur) return; cur.start=Math.max(0,sec);
+  const v=$('#xv'); v.src='/stream?p='+encodeURIComponent(cur.rel)+'&start='+Math.floor(cur.start); v.play().catch(()=>{});
+}
+function seekBy(d){ if(cur) playFrom(cur.start + (($('#xv').currentTime)||0) + d); }
+function closePlayer(){ $('#player').classList.remove('show'); $('#stage').innerHTML=''; cur=null; }
+function escapeHtml(s){ return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+document.addEventListener('keydown',e=>{ if(e.key==='Escape') closePlayer(); });
+boot();
+</script>
+</body>
+</html>

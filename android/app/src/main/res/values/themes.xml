@@ -1,0 +1,9 @@
+<resources>
+    <!-- Compose owns the UI; this theme just paints the window before Compose draws
+         (dark, edge-to-edge, no ActionBar) so there's no white flash on launch. -->
+    <style name="Theme.PocketStream" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ps_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
